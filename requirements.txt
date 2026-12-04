@@ -1,0 +1,9 @@
+streamlit>=1.40
+yfinance>=0.2.50
+pandas>=2.0
+numpy>=1.26
+plotly>=5.20
+reportlab>=4.0      # informes PDF
+matplotlib>=3.8
+lxml>=5.0          # lista actualizada del S&P 500 desde Wikipedia
+anthropic>=0.40   # opcional: solo si quieres análisis con Claude

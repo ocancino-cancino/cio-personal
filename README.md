@@ -1,0 +1,113 @@
+# CIO Personal: portafolio dinámico, alertas y rebalanceo (estilo WarrenAI)
+
+App en Python (Streamlit) que aplica tu **IPS vivo**:
+
+- Arma el portafolio según tu perfil (conservador, moderado o agresivo).
+- **Avisa cuándo rebalancear**, qué fondos **entran** y cuáles **salen**, con el **sustento de cada cambio**.
+- Escanea acciones, las valoriza y da **alertas de compra y venta**.
+- Incluye una ficha de cada acción al estilo WarrenAI.
+
+## 1. Instalación (una sola vez)
+
+1. Instala Python 3.10 o superior desde [python.org](https://www.python.org/downloads/). En Windows, marca la opción "Add Python to PATH".
+2. Descomprime esta carpeta donde quieras.
+3. Inicia la app:
+   - **Windows:** doble clic en `iniciar_windows.bat`.
+   - **Mac:** doble clic en `iniciar_mac.command`. Si macOS lo bloquea, haz clic derecho → Abrir.
+
+La primera vez se instalan las dependencias, lo que toma unos minutos. Luego se abre el navegador en `http://localhost:8501`.
+
+**Alternativa manual:**
+
+```
+python -m venv .venv
+.venv\Scripts\activate        (Mac: source .venv/bin/activate)
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+## 2. Uso diario
+
+1. **Barra lateral:** elige el perfil, tu capital inicial (si aún no tienes posiciones) y el monto de un nuevo aporte.
+2. **Mis posiciones:** registra cada instrumento (ticker, cantidad, costo medio y broker) y presiona Guardar. Desde ahí el motor compara tu cartera real con el objetivo.
+3. **Panel:** muestra el semáforo de rebalanceo, el memo al comité y los gatillos detectados.
+4. **Portafolio y rebalanceo:** muestra las órdenes propuestas con el sustento de cada una.
+   - ENTRA, SALE, AUMENTA o REDUCE.
+   - Pruebas de estrés.
+   - Rotación de fondos por clase de activo.
+   - Estado del sleeve apalancado.
+5. **Alertas:** compras que cumplen los umbrales y señales de venta en tu cartera.
+6. **Screener:** ranking de todo el universo, con score 0–100 y categoría.
+7. **Ficha de acción:** gráfico con MM50 y MM200 y las zonas de compra y venta; DCF en 3 escenarios; reverse DCF; desglose del score; ratios clave.
+8. **Registro:** cada aprobación queda guardada con fecha y sustento.
+
+Las órdenes **nunca se ejecutan solas**: tú las apruebas y las ejecutas en tus brokers.
+
+## 3. Cómo decide
+
+| Módulo | Regla |
+|---|---|
+| Asignación estratégica | Pesos por perfil del IPS v1 (`config.py → PROFILES`). |
+| Inclinación táctica | Hasta ±3 pp por clase según tendencia (precio vs MM200) y momentum 12-1m. Se compensa contra liquidez y TIPS, respetando la liquidez mínima. |
+| Rotación de fondos | Score por fondo: momentum 40%, tendencia 20%, volatilidad 10%, drawdown 10%, costo (TER) 20%. Reemplaza al fondo actual solo si lo supera por **12+ puntos**, para evitar rotación excesiva. |
+| Valoración de acciones | DCF de 10 años con 3 escenarios, WACC = rf + β × prima de riesgo (mínimo 8%), y múltiplos según crecimiento. Valor intrínseco = 60% DCF + 40% múltiplos. Incluye reverse DCF. |
+| Score 0–100 | Valoración 20 · Crecimiento 20 · Calidad financiera 15 · Ventajas competitivas* 15 · FCF 10 · Catalizadores* 10 · Riesgo 10. *Aproximados con datos cuantitativos. |
+| Compra | Precio ≤ valor intrínseco × (1 − margen exigido de 20%, o 30% si es de alto riesgo) y score ≥ 75. Alta convicción: score ≥ 82 y 10 pp más de margen. Compra gradual: margen ≥ 10% y score ≥ 70. |
+| Venta | Precio > valor intrínseco + 20% (sobrevalorada), score < 55 (reducir) o < 45 (salir). **Nunca solo porque bajó.** |
+| Rebalanceo | Desvío por clase > ±5 pp, desvío relativo por posición > 25%, rotación de fondo, señal de venta o nueva oportunidad. Si solo hay un aporte nuevo y todo está en banda, se compra lo que está más bajo su peso objetivo, **sin vender**. |
+| Satélite | Hasta 6 acciones (moderado) o 10 (agresivo), máximo 8% / 12% por acción y 3 por sector. Si no hay oportunidades suficientes, el saldo queda en liquidez: **no se fuerzan compras**. |
+| Apalancado (UPRO) | Solo perfil agresivo, 8%. Requiere S&P sobre MM200, VIX < 20 y Fed sin sesgo alcista (`FED_HAWKISH` en config). |
+
+Todo es editable en `cio_app/config.py`: universo de acciones, fondos candidatos, umbrales, supuestos de retorno y escenarios de estrés. Actualiza `RISK_FREE` y `FED_HAWKISH` en cada revisión mensual.
+
+## 3b. Estrategia Alpha (para intentar superar al S&P 500)
+
+Cartera de 20 acciones, equiponderada y 100% en renta variable, que se rebalancea cada mes según un ranking multifactor: Momentum 25, Revisiones 20, Calidad 20, Valor 20 y Crecimiento 15. Es el tipo de estrategia detrás de ProPicks y Alpha Picks.
+
+Antes de confiarle dinero, corre su backtest contra el S&P 500, desde la pestaña "Estrategia Alpha" o con este comando:
+
+```
+python run.py --backtest
+```
+
+- **Limitaciones del backtest:** usa solo factores de precio y el universo actual, lo que introduce sesgo de supervivencia.
+- **Cómo seguirla:** registra sus acciones con estrategia = `alpha` y la app te dirá cada mes cuáles entran y cuáles salen.
+
+## 4. Alertas automáticas
+
+`run.py` corre el análisis completo sin abrir la app y deja un reporte en `reports/`:
+
+```
+python run.py --perfil moderado
+python run.py --perfil agresivo --aporte 5000
+python run.py --demo                # prueba sin internet
+```
+
+**Programarlo:**
+- **Windows:** Programador de tareas → Crear tarea básica → diaria a las 18:30 → Programa: `ruta\.venv\Scripts\python.exe`, Argumentos: `run.py`, Iniciar en: la carpeta de la app.
+- **Mac:** `crontab -e` y agrega:
+  `30 18 * * 1-5 cd /ruta/cio && .venv/bin/python run.py`
+
+**Email (opcional):** define estas variables de entorno: `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` y `ALERT_TO`. En Gmail, usa una "contraseña de aplicación". Recibirás un correo con el asunto "REBALANCEO REQUERIDO · N compras, M ventas".
+
+## 4b. Datos oficiales y seguimiento (nuevo)
+- **Fundamentales SEC (fuente principal para EE.UU.)**: en la barra lateral escribe tu nombre y email en "SEC User-Agent" (ej. `Orlando Pérez orlando@mail.com`); la SEC lo exige. La app lee los 10-K/10-Q (XBRL), calcula los últimos 12 meses y usa Yahoo solo de respaldo. Si ambas fuentes difieren más de 15% en ingresos, la Ficha y el Screener lo marcan como "discrepancia". Las acciones chilenas (.SN) siguen con Yahoo.
+- **Cobre LME oficial**: el análisis del cobre usa el precio contado y a 3 meses de la LME más los inventarios (fuente: Westmetall, publicación diaria). Si no está disponible, vuelve a COMEX y lo indica. Compara siempre con la LME directa antes de una decisión grande.
+- **Alertas de precio**: pestaña "Alertas de precio". Tipos: sube sobre, cae bajo, stop, objetivo, variación diaria en %. Se revisan al abrir la app; cada una suena una vez. El botón crea stop y objetivo para las compras tácticas propuestas. Para recibir email sin abrir la app, programa `python run.py --alertas` cada 15 minutos en el Programador de tareas (Windows) o cron (Mac).
+- **Tesis y catalizadores**: pestaña "Tesis y catalizadores". Anota por qué compraste, qué invalidaría la tesis y a qué precio, y el objetivo. La app marca cada tesis como vigente o a revisar (precio bajo invalidación, objetivo alcanzado, score bajo 55, señal de reducir/evitar, resultados en ≤14 días) y lista los próximos resultados de tus tesis y posiciones.
+- **Respaldo**: tus posiciones, alertas, tesis y registro están en la carpeta `data/`. Cópiala antes de reemplazar la app por una versión nueva.
+
+## 5. Claude (opcional)
+
+Con la variable `ANTHROPIC_API_KEY` definida (se obtiene en console.anthropic.com):
+- El Panel ofrece un análisis crítico de los cambios propuestos, como memo al comité.
+- La Ficha permite preguntarle a Claude sobre cada acción.
+- `run.py` agrega ese análisis al reporte.
+
+## 6. Limitaciones (léelas)
+
+- **Datos:** Yahoo Finance vía yfinance, una fuente secundaria gratuita. Puede tener errores, rezagos o campos vacíos (se muestran como N/D). Verifica las cifras clave en los reportes oficiales (10-K, 10-Q, CMF) antes de ejecutar.
+- **Modelo:** el valor intrínseco es un modelo cuantitativo con supuestos estándar. Úsalo como filtro y punto de partida, no como verdad. Las "ventajas competitivas" y los "catalizadores" se aproximan con datos; requieren tu juicio cualitativo.
+- **Shocks y retornos:** los shocks de estrés y los retornos esperados por clase son supuestos del analista, no pronósticos.
+- **Impuestos:** no calcula impuestos chilenos sobre ganancias realizadas. Considéralos antes de vender (consulta a tu asesor tributario).
+- **Modo demo:** genera datos simulados solo para probar la interfaz. No los uses para decidir.
