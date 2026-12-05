@@ -12,6 +12,7 @@ from . import config as K
 from .analytics import analyze_stock, fund_score, technicals, catalyst_score, caza_signal
 from .data import Market
 from . import alpha as AL
+from . import fx, params, tax
 
 FUND_CLASS = {f["t"]: c for c, fs in K.FUNDS.items() for f in fs}
 FUND_META = {f["t"]: f for fs in K.FUNDS.values() for f in fs}
@@ -62,9 +63,11 @@ def _metrics(class_w: dict, sat_er: float | None = None) -> dict:
     return {"equity": eq, "exp_return": er, "stress": stress}
 
 
-def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.0, mode: str = "live", capital_if_empty: float = 100_000,
-        caza_capital: float | None = None) -> Result:
-    m = Market(mode)
+# ---------------------------------------------------------------------------
+# Etapas del motor. run() las encadena; cada una se puede probar por separado.
+# ---------------------------------------------------------------------------
+def prepare_holdings(holdings: pd.DataFrame | None) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Normaliza las posiciones y las separa en core, caza y alpha."""
     holdings = holdings if holdings is not None and len(holdings) else pd.DataFrame(columns=["ticker", "shares", "avg_cost", "broker"])
     holdings = holdings.copy()
     holdings["ticker"] = holdings["ticker"].astype(str).str.upper().str.strip()
@@ -76,19 +79,22 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
         holdings["fecha_entrada"] = None
     caza_h = holdings[holdings["estrategia"] == "caza"].copy()
     alpha_cur = list(holdings.loc[holdings["estrategia"] == "alpha", "ticker"])
-    holdings = holdings[~holdings["estrategia"].isin(["caza", "alpha"])].copy()
-    held = set(holdings["ticker"])
-    fund_tickers = list(FUND_CLASS)
-    held_stocks = [t for t in held if t not in FUND_CLASS]
-    discovered = [t for t in m.discover(K.DISCOVERY_MAX) if t not in K.STOCK_UNIVERSE and t not in FUND_CLASS]
-    universe = list(dict.fromkeys(K.STOCK_UNIVERSE + held_stocks + discovered + list(caza_h["ticker"]) + alpha_cur))
-    hist = m.history(fund_tickers + universe + list(K.MACRO.values()) + ["SPY"])
-    px = {t: float(s.iloc[-1]) for t, s in hist.items()}
-    if not any(t in hist for t in fund_tickers):
-        raise RuntimeError("No se pudieron descargar precios de mercado (¿sin conexión a internet o Yahoo Finance bloqueado?). "
-                           "Revisa tu conexión o usa el modo Demo para probar la app. Detalle: " + "; ".join(m.errors[:3]))
+    core = holdings[~holdings["estrategia"].isin(["caza", "alpha"])].copy()
+    return core, caza_h, alpha_cur
 
-    # ---------------- Régimen de mercado ----------------
+
+def usd_prices(hist: dict[str, pd.Series]) -> dict[str, float]:
+    """Último precio de cada ticker convertido a USD (las acciones .SN cotizan en CLP)."""
+    rates = fx.spot_rates(hist)
+    out = {}
+    for t, s in hist.items():
+        v = fx.to_usd(float(s.iloc[-1]), fx.currency_of(t), rates)
+        if v is not None:
+            out[t] = v
+    return out
+
+
+def market_regime(hist: dict, px: dict) -> tuple[dict, dict]:
     spx = hist.get("^GSPC") if "^GSPC" in hist else hist.get("SPY")
     vix = px.get("^VIX")
     regime = {"spx_above200": bool(spx is not None and technicals(spx)["above200"]), "vix": vix, "fed_hawkish": K.FED_HAWKISH}
@@ -99,10 +105,12 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
             s = hist[t]
             macro[name] = {"last": float(s.iloc[-1]), "chg1m": float(s.iloc[-1] / s.iloc[-22] - 1) if len(s) > 22 else None,
                            "above200": bool(s.iloc[-1] > s.tail(200).mean())}
+    return regime, macro
 
-    # ---------------- Rotación de fondos ----------------
+
+def rotate_funds(hist: dict, holdings: pd.DataFrame, px: dict) -> tuple[dict, dict, pd.DataFrame]:
+    """Elige el mejor fondo de cada clase, con histéresis frente al fondo actual."""
     rows, chosen, reasons = [], {}, {}
-    base = dict(K.PROFILES[profile])
     for c, funds in K.FUNDS.items():
         cand = []
         for f in funds:
@@ -135,8 +143,12 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
     fund_table = pd.DataFrame(rows)
     if len(fund_table):
         fund_table["Elegido"] = fund_table.apply(lambda r: r["Ticker"] == chosen.get(r["_class"]), axis=1)
+    return chosen, reasons, fund_table
 
-    # ---------------- Inclinaciones tácticas ----------------
+
+def tactical_allocation(profile: str, hist: dict, chosen: dict, regime: dict, reasons: dict) -> tuple[dict, dict]:
+    """Pesos por clase: estratégico del perfil + inclinaciones tácticas + sleeve apalancado."""
+    base = dict(K.PROFILES[profile])
     tilts = {}
     for c in ["us", "intl", "em", "cl", "oro"]:
         if base.get(c, 0) <= 0 or c not in chosen:
@@ -162,24 +174,26 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
         for c in sorted(tilts, key=lambda c: -tilts[c][0]):
             if tilts[c][0] > 0 and gap > 0:
                 cut = min(gap, tilts[c][0]); class_w[c] -= cut; gap -= cut
-    # Sleeve apalancado
     if profile in K.LEVERAGE_PROFILES and regime["leverage_ok"]:
         class_w["tac"] = 8; class_w["us"] -= 8
         reasons["UPRO"] = ["Se cumplen las condiciones: S&P sobre MM200, VIX < 20 y Fed sin sesgo alcista. Sleeve táctico de 8% (sustituye VOO). Stop: salir si el S&P cierra bajo su MM200."]
+    return tilts, class_w
 
-    # ---------------- Satélite (acciones) ----------------
+
+def analyze_universe(m: Market, universe: list[str], hist: dict, held: set) -> list:
     stocks = []
     for t in universe:
         if t in hist:
-            info = m.info(t, px[t])
-            if mode == "live" and not info:
+            info = m.info(t, float(hist[t].iloc[-1]))
+            if m.mode == "live" and not info:
                 m.errors.append(f"Sin fundamentales para {t}")
                 continue
             stocks.append(analyze_stock(t, hist[t], info, held=t in held))
-    total_cur = float(sum(r.shares * px.get(r.ticker, 0) for r in holdings.itertuples()))
-    total_after = (total_cur if total_cur > 0 else capital_if_empty) + new_cash
-    cur_w = {r.ticker: r.shares * px.get(r.ticker, 0) / total_after * 100 for r in holdings.itertuples()} if total_after else {}
+    return stocks
 
+
+def build_satellite(profile: str, stocks: list, held: set, held_stocks: list, cur_w: dict, class_w: dict, chosen: dict, reasons: dict) -> tuple[dict, float | None]:
+    """Selecciona las acciones del satélite (modifica class_w con el saldo no usado)."""
     sat_budget = class_w.get("sat", 0); sat_w = {}
     maxw = K.MAX_STOCK_WEIGHT[profile]
     if sat_budget > 0:
@@ -240,8 +254,10 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
     sat_er = None
     if sel:
         sat_er = max(6.0, min(25.0, sum(c * w for c, w in sel) / sum(w for _, w in sel) * 100 * K.SAT_RETURN_HAIRCUT))
+    return sat_w, sat_er
 
-    # ---------------- Objetivo por instrumento ----------------
+
+def instrument_targets(class_w: dict, sat_w: dict, chosen: dict, tilts: dict, reasons: dict, total_after: float, px: dict) -> tuple[dict, pd.DataFrame]:
     tgt = {}
     for c, w in class_w.items():
         if c == "sat" or w <= 0.001:
@@ -257,25 +273,31 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
     for c, (tl, txt) in tilts.items():
         if chosen.get(c):
             reasons.setdefault(chosen[c], []).append("Inclinación táctica: " + txt)
-
     target = pd.DataFrame([{"Ticker": t, "Clase": K.CLASSES[_classify(t)], "_class": _classify(t), "Peso objetivo %": w,
                             "Monto objetivo": w / 100 * total_after, "Precio": px.get(t)} for t, w in sorted(tgt.items(), key=lambda x: -x[1])])
+    return tgt, target
 
-    # ---------------- Posición actual y rebalanceo ----------------
-    cur = pd.DataFrame([{"Ticker": r.ticker, "Clase": K.CLASSES[_classify(r.ticker)], "_class": _classify(r.ticker), "Acciones": r.shares,
-                         "Costo medio": r.avg_cost, "Precio": px.get(r.ticker), "Valor": r.shares * px.get(r.ticker, 0),
-                         "Peso actual %": (r.shares * px.get(r.ticker, 0)) / total_cur * 100 if total_cur else 0,
-                         "Broker": getattr(r, "broker", "")} for r in holdings.itertuples()])
+
+def current_positions(holdings: pd.DataFrame, px: dict, total_cur: float) -> pd.DataFrame:
+    return pd.DataFrame([{"Ticker": r.ticker, "Clase": K.CLASSES[_classify(r.ticker)], "_class": _classify(r.ticker), "Acciones": r.shares,
+                          "Costo medio": r.avg_cost, "Precio": px.get(r.ticker), "Valor": r.shares * px.get(r.ticker, 0),
+                          "Peso actual %": (r.shares * px.get(r.ticker, 0)) / total_cur * 100 if total_cur else 0,
+                          "Broker": getattr(r, "broker", "")} for r in holdings.itertuples()],
+                        columns=["Ticker", "Clase", "_class", "Acciones", "Costo medio", "Precio", "Valor", "Peso actual %", "Broker"])
+
+
+def detect_triggers(cur: pd.DataFrame, class_w: dict, tgt: dict, held: set, cur_w: dict, total_cur: float, total_after: float,
+                    chosen: dict, reasons: dict, stocks: list, sat_w: dict, new_cash: float) -> list[str]:
     cur_class = cur.groupby("_class")["Valor"].sum().div(total_cur).mul(100).to_dict() if total_cur else {}
     triggers = []
     if total_cur == 0:
         triggers.append("Portafolio nuevo: construir posiciones iniciales (entrada escalonada recomendada para renta variable).")
     else:
-        for c in set(list(cur_class) + list(class_w)):
+        for c in sorted(set(list(cur_class) + list(class_w))):
             d = cur_class.get(c, 0) - class_w.get(c, 0)
             if abs(d) > K.BAND_CLASS_PP:
                 triggers.append(f"{K.CLASSES[c]} fuera de banda: {cur_class.get(c,0):.1f}% vs objetivo {class_w.get(c,0):.1f}% ({d:+.1f} pp).")
-        for t in set(list(tgt) + list(held)):
+        for t in sorted(set(list(tgt) + list(held))):
             cw = cur_w.get(t, 0) * total_after / total_cur if total_cur else 0
             tw = tgt.get(t, 0)
             if tw > 0 and abs(cw - tw) / tw > K.BAND_REL and abs(cw - tw) > 1:
@@ -290,7 +312,11 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
             triggers.append(f"Nueva oportunidad: {s['ticker']} ({s['signal']['category']}, score {s['score']['total']:.0f}).")
     if new_cash > 0:
         triggers.append(f"Nuevo aporte de USD {new_cash:,.0f} por asignar.")
+    return triggers
 
+
+def propose_trades(profile: str, cur: pd.DataFrame, tgt: dict, held: set, reasons: dict, total_cur: float, total_after: float,
+                   new_cash: float, px: dict, triggers: list) -> tuple[pd.DataFrame, bool]:
     trades = []
     thr = max(K.MIN_TRADE_USD, K.MIN_TRADE_PCT / 100 * total_after)
     for t in sorted(set(tgt) | held):
@@ -330,8 +356,10 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
         else:
             trades = trades.iloc[0:0]
     rebalance_needed = bool(structural) and bool(len(trades))
+    return trades, rebalance_needed
 
-    # ---------------- Screener, alertas, métricas ----------------
+
+def screener_table(stocks: list, hist: dict, held: set) -> tuple[pd.DataFrame, pd.DataFrame]:
     from .screen import _checks
     scr = pd.DataFrame([{"Empresa": s["name"], "Ticker": s["ticker"], "Sector": s["sector"], "Precio": s["tech"]["price"],
                          "Fecha dato": str(pd.Timestamp(hist[s["ticker"]].index[-1]).date()), "Alertas de datos": "; ".join(_checks(hist[s["ticker"]], s["info"])), "Valor intrínseco": s["val"]["iv"],
@@ -342,9 +370,50 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
         scr = scr.sort_values("Score", ascending=False).reset_index(drop=True)
         scr.insert(0, "Ranking", range(1, len(scr) + 1))
     alerts = scr[(scr["Acción"].isin(["COMPRAR", "COMPRAR POR TRAMOS"])) | ((scr["En cartera"]) & (scr["Acción"].isin(["VENDER", "VENDER / REDUCIR"])))] if len(scr) else scr
-    before = cur_class if total_cur else {}
-    metrics = {"before": _metrics(before, sat_er) if before else None, "after": _metrics(class_w, sat_er), "sat_er": sat_er, "turnover": float(trades["Monto USD"].abs().sum()) if len(trades) else 0.0,
-               "total_current": total_cur, "total_after": total_after}
+    return scr, alerts
+
+
+def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.0, mode: str = "live", capital_if_empty: float = 100_000,
+        caza_capital: float | None = None) -> Result:
+    m = Market(mode)
+    mkt_params = params.apply(mode)
+    holdings, caza_h, alpha_cur = prepare_holdings(holdings)
+    held = set(holdings["ticker"])
+    fund_tickers = list(FUND_CLASS)
+    held_stocks = [t for t in held if t not in FUND_CLASS]
+    discovered = [t for t in m.discover(K.DISCOVERY_MAX) if t not in K.STOCK_UNIVERSE and t not in FUND_CLASS]
+    universe = list(dict.fromkeys(K.STOCK_UNIVERSE + held_stocks + discovered + list(caza_h["ticker"]) + alpha_cur))
+    hist = m.history(fund_tickers + universe + list(K.MACRO.values()) + ["SPY"] + fx.FX_TICKERS)
+    if not any(t in hist for t in fund_tickers):
+        raise RuntimeError("No se pudieron descargar precios de mercado (¿sin conexión a internet o Yahoo Finance bloqueado?). "
+                           "Revisa tu conexión o usa el modo Demo para probar la app. Detalle: " + "; ".join(m.errors[:3]))
+    px = usd_prices(hist)                     # precios en USD: base de toda la valorización de la cartera
+    for t in held | set(caza_h["ticker"]):
+        if t in hist and t not in px:
+            m.errors.append(f"Sin tipo de cambio para valorizar {t} ({fx.currency_of(t)}): se omite.")
+
+    regime, macro = market_regime(hist, px)
+    chosen, reasons, fund_table = rotate_funds(hist, holdings, px)
+    tilts, class_w = tactical_allocation(profile, hist, chosen, regime, reasons)
+    stocks = analyze_universe(m, universe, hist, held)
+
+    total_cur = float(sum(r.shares * px.get(r.ticker, 0) for r in holdings.itertuples()))
+    total_after = (total_cur if total_cur > 0 else capital_if_empty) + new_cash
+    cur_w = {r.ticker: r.shares * px.get(r.ticker, 0) / total_after * 100 for r in holdings.itertuples()} if total_after else {}
+    sat_w, sat_er = build_satellite(profile, stocks, held, held_stocks, cur_w, class_w, chosen, reasons)
+    tgt, target = instrument_targets(class_w, sat_w, chosen, tilts, reasons, total_after, px)
+
+    cur = current_positions(holdings, px, total_cur)
+    triggers = detect_triggers(cur, class_w, tgt, held, cur_w, total_cur, total_after, chosen, reasons, stocks, sat_w, new_cash)
+    trades, rebalance_needed = propose_trades(profile, cur, tgt, held, reasons, total_cur, total_after, new_cash, px, triggers)
+    trades = tax.annotate_trades(trades, holdings, px)
+
+    scr, alerts = screener_table(stocks, hist, held)
+    cur_class = cur.groupby("_class")["Valor"].sum().div(total_cur).mul(100).to_dict() if total_cur else {}
+    metrics = {"before": _metrics(cur_class, sat_er) if cur_class else None, "after": _metrics(class_w, sat_er), "sat_er": sat_er,
+               "turnover": float(trades["Monto USD"].abs().sum()) if len(trades) else 0.0, "total_current": total_cur, "total_after": total_after,
+               "est_tax": float(trades["Impuesto est. USD"].sum()) if len(trades) and "Impuesto est. USD" in trades else 0.0,
+               "usdclp": fx.spot_rates(hist).get("CLP"), "market_params": mkt_params}
     metrics["est_cost"] = metrics["turnover"] * K.EST_COST_PCT / 100
     # ---------------- Caza de oportunidades (sleeve adicional) ----------------
     caza_ideas, caza_trades, caza_m, cats = _caza(m, profile, stocks, hist, px, caza_h, sat_w, total_after, caza_capital)
@@ -365,6 +434,7 @@ def run(profile: str, holdings: pd.DataFrame | None = None, new_cash: float = 0.
     return Result(date.today().isoformat(), mode, profile, regime, tilts, class_w, fund_table, stocks, scr, alerts, target, cur, trades,
                   rebalance_needed, triggers, metrics, memo, errors=m.errors, macro=macro, histories=hist, caza_ideas=caza_ideas,
                   caza_trades=caza_trades, caza_metrics=caza_m, catalysts=cats, discovered=discovered, alpha_ranked=alpha_ranked, alpha_sel=alpha_sel)
+
 
 
 def run_backtest(mode: str = "live", regime_filter: bool = True, years: int = 10) -> dict:

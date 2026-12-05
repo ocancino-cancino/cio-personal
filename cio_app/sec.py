@@ -7,10 +7,10 @@ La SEC exige un User-Agent con nombre y email reales (config.SEC_USER_AGENT o la
 y un máximo de 10 consultas por segundo.
 """
 from __future__ import annotations
-import json, os, pickle, time, urllib.request
+import json, os, time, urllib.request
 from datetime import date, timedelta
 from . import config as K
-from .data import _cache_path
+from . import cache
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
@@ -45,10 +45,9 @@ def user_agent() -> str:
 
 
 def _get(url: str, kind: str, key: str):
-    p = _cache_path(kind, key)
-    if os.path.exists(p):
-        with open(p, "rb") as f:
-            return pickle.load(f)
+    hit = cache.get(kind, key)
+    if hit is not None:
+        return hit
     ua = user_agent()
     if "@" not in ua:
         raise SECError("Falta el User-Agent de la SEC (nombre y email).")
@@ -56,8 +55,7 @@ def _get(url: str, kind: str, key: str):
     time.sleep(0.12)  # < 10 consultas por segundo
     with urllib.request.urlopen(req, timeout=30) as r:
         data = json.loads(r.read().decode("utf-8"))
-    with open(p, "wb") as f:
-        pickle.dump(data, f)
+    cache.put(kind, key, data)
     return data
 
 

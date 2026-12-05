@@ -4,13 +4,13 @@ Capa de datos: precios y fundamentales.
 - Modo "demo": datos SIMULADOS y deterministas, solo para probar la app sin internet.
 """
 from __future__ import annotations
-import hashlib, json, os, pickle, time
+import hashlib, logging, os, time
 from datetime import date, datetime
 import numpy as np
 import pandas as pd
+from . import cache
 
-CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".cache")
-os.makedirs(CACHE_DIR, exist_ok=True)
+log = logging.getLogger(__name__)
 
 FUND_KEYS = ["shortName", "sector", "industry", "country", "currency", "marketCap", "currentPrice", "trailingPE", "forwardPE",
              "pegRatio", "priceToBook", "priceToSalesTrailing12Months", "enterpriseValue", "enterpriseToEbitda", "enterpriseToRevenue",
@@ -20,77 +20,52 @@ FUND_KEYS = ["shortName", "sector", "industry", "country", "currency", "marketCa
              "targetMeanPrice", "recommendationMean", "numberOfAnalystOpinions", "dividendYield", "fiftyTwoWeekHigh", "fiftyTwoWeekLow"]
 
 
-PRICE_KINDS = ("px", "pxl", "macro")
-
-
-def _bucket(kind: str) -> str:
-    """Precios: se renuevan cada PRICE_TTL_MIN minutos. Fundamentales, catálogos y noticias: una vez al día."""
-    from . import config as K
-    if kind in PRICE_KINDS:
-        now = datetime.now()
-        b = (now.hour * 60 + now.minute) // max(1, K.PRICE_TTL_MIN)
-        return f"{date.today().isoformat()}_{b}"
-    return date.today().isoformat()
-
-
-def _cache_path(kind: str, key: str) -> str:
-    return os.path.join(CACHE_DIR, f"{kind}_{key.replace('^', '_').replace('=', '_').replace('/', '_')}_{_bucket(kind)}.pkl")
-
-
-def last_download_time() -> str | None:
-    fs = [os.path.join(CACHE_DIR, f) for f in os.listdir(CACHE_DIR) if f.startswith("px_")]
-    return datetime.fromtimestamp(max(os.path.getmtime(f) for f in fs)).strftime("%d-%m-%Y %H:%M") if fs else None
-
-
-def purge_old_cache(days: int = 3):
-    lim = time.time() - days * 86400
-    for f in os.listdir(CACHE_DIR):
-        fp = os.path.join(CACHE_DIR, f)
-        if os.path.getmtime(fp) < lim:
-            try:
-                os.remove(fp)
-            except OSError:
-                pass
-
-
-def _cached(kind, key, fn):
-    p = _cache_path(kind, key)
-    if os.path.exists(p):
-        with open(p, "rb") as f:
-            return pickle.load(f)
-    val = fn()
-    if val is not None:
-        with open(p, "wb") as f:
-            pickle.dump(val, f)
-    return val
+# La caché vive en cache.py (JSON). Estos alias mantienen compatibilidad con el código existente.
+CACHE_DIR = cache.CACHE_DIR
+_cache_path = cache.path
+_cached = cache.cached
+last_download_time = cache.last_download_time
+purge_old_cache = cache.purge_old
+clear_cache = cache.clear
 
 
 # ---------------------------------------------------------------------------
 # LIVE (yfinance)
 # ---------------------------------------------------------------------------
-def _live_history(tickers: list[str], period="2y", kind="px") -> dict[str, pd.Series]:
+def _yahoo_history(tickers: list[str], period: str) -> dict[str, pd.Series]:
     import yfinance as yf
+    out = {}
+    df = yf.download(tickers, period=period, auto_adjust=True, progress=False, group_by="ticker", threads=True)
+    for t in tickers:
+        try:
+            s = (df[t]["Close"] if len(tickers) > 1 else df["Close"]).dropna()
+            if isinstance(s, pd.DataFrame):
+                s = s.iloc[:, 0]
+            if len(s) > 50:
+                out[t] = s
+        except (KeyError, TypeError) as e:
+            log.info("Yahoo sin precios para %s: %s", t, e)
+    return out
+
+
+def _live_history(tickers: list[str], period="2y", kind="px") -> dict[str, pd.Series]:
+    from . import config as K
     out, missing = {}, []
     for t in tickers:
-        p = _cache_path(kind, t)
-        if os.path.exists(p):
-            with open(p, "rb") as f:
-                out[t] = pickle.load(f)
+        s = cache.get(kind, t)
+        if s is not None:
+            out[t] = s
         else:
             missing.append(t)
+    if missing and K.PRICE_PROVIDER == "twelvedata" and os.environ.get("TWELVEDATA_API_KEY"):
+        from . import providers
+        got = providers.twelvedata_history(missing, period)
+        for t, s in got.items():
+            out[t] = s; cache.put(kind, t, s)
+        missing = [t for t in missing if t not in got]
     if missing:
-        df = yf.download(missing, period=period, auto_adjust=True, progress=False, group_by="ticker", threads=True)
-        for t in missing:
-            try:
-                s = (df[t]["Close"] if len(missing) > 1 else df["Close"]).dropna()
-                if isinstance(s, pd.DataFrame):
-                    s = s.iloc[:, 0]
-                if len(s) > 50:
-                    out[t] = s
-                    with open(_cache_path(kind, t), "wb") as f:
-                        pickle.dump(s, f)
-            except Exception:
-                pass
+        for t, s in _yahoo_history(missing, period).items():
+            out[t] = s; cache.put(kind, t, s)
     return out
 
 
@@ -354,6 +329,3 @@ def discover(limit: int) -> list[str]:
     return (_cached("disc", "all", fetch) or [])[:limit]
 
 
-def clear_cache():
-    for f in os.listdir(CACHE_DIR):
-        os.remove(os.path.join(CACHE_DIR, f))

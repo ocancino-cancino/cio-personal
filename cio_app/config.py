@@ -11,10 +11,10 @@ RISK_FREE = 0.050          # Treasury 10 años aprox. (nov-2026)
 EQUITY_RISK_PREMIUM = 0.045
 TERMINAL_GROWTH = 0.025
 MIN_WACC = 0.08
-FED_HAWKISH = True
+FED_HAWKISH = True         # ¿la Fed tiene sesgo alcista? (afecta el sleeve apalancado; en vivo se calcula solo)
 CHILE_TPM = 4.50           # Tasa de Política Monetaria del Banco Central de Chile (%), actualizar tras cada RPM
 SEC_USER_AGENT = ""        # "Nombre Apellido tu@email.com" (exigido por la SEC). También se puede ingresar en la barra lateral de la app.
-PRICE_TTL_MIN = 15         # cada cuántos minutos se vuelven a descargar los precios (fundamentales: 1 vez al día)         # ¿La Fed tiene sesgo alcista? (afecta el sleeve apalancado)
+PRICE_TTL_MIN = 15         # cada cuántos minutos se vuelven a descargar los precios (fundamentales: 1 vez al día)
 
 # ---------------------------------------------------------------------------
 # Clases de activo
@@ -159,3 +159,24 @@ MACRO = {"S&P 500": "^GSPC", "VIX": "^VIX", "Treasury 10A (%)": "^TNX", "Dólar 
 
 # Claude (opcional): si existe la variable de entorno ANTHROPIC_API_KEY, los memos y la ficha usan Claude.
 CLAUDE_MODEL = "claude-sonnet-5-5"
+
+# ---------------------------------------------------------------------------
+# Impuestos (estimación para persona natural residente en Chile; valida con tu asesor)
+# ---------------------------------------------------------------------------
+TAX_MARGINAL_RATE = 0.23   # tu tasa marginal del Global Complementario (aplica a acciones y ETFs extranjeros)
+TAX_RATE_CL_107 = 0.10     # impuesto único art. 107 LIR para acciones chilenas con presencia bursátil
+TAX_WARN_PCT = 2.0         # avisar si el impuesto estimado supera este % del monto vendido
+
+# ---------------------------------------------------------------------------
+# Parámetros de mercado automáticos (cio_app/params.py)
+# ---------------------------------------------------------------------------
+# RISK_FREE, FED_HAWKISH y CHILE_TPM se actualizan solos desde FRED y mindicador.cl en modo en vivo.
+# Los valores de arriba quedan como respaldo. Para forzar el sesgo de la Fed, usa True o False aquí.
+FED_HAWKISH_OVERRIDE = None
+
+# ---------------------------------------------------------------------------
+# Proveedor de precios (cio_app/data.py)
+# ---------------------------------------------------------------------------
+# "yahoo" (por defecto) o "twelvedata" (requiere la variable de entorno TWELVEDATA_API_KEY).
+# Con Twelve Data, lo que no esté disponible allí se descarga igual desde Yahoo.
+PRICE_PROVIDER = "yahoo"

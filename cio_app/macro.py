@@ -7,12 +7,13 @@ Fundamental: drivers con correlación y beta, modelo de valor justo por regresi�
 Fuentes: Yahoo Finance (precios) y FRED (series macro públicas, sin clave).
 """
 from __future__ import annotations
-import os, pickle
+import hashlib, os
 from datetime import date
 import numpy as np
 import pandas as pd
 from . import config as K
-from .data import Market, CACHE_DIR, _cache_path
+from .data import Market
+from . import cache
 
 LB_T = 2204.62  # libras por tonelada métrica
 
@@ -52,24 +53,22 @@ ASSETS = {
 # ---------------------------------------------------------------------------
 def fred(series: str, mode: str) -> pd.Series | None:
     if mode == "demo":
-        rng = np.random.default_rng(abs(hash(series)) % 2**32)
+        rng = np.random.default_rng(int(hashlib.md5(series.encode()).hexdigest()[:8], 16))
         if series == "PCOPPUSDM":
             idx = pd.date_range(end=pd.Timestamp(date.today()).replace(day=1) - pd.DateOffset(months=1), periods=60, freq="MS")
             return pd.Series(np.linspace(8500, 11800, 60) * np.exp(rng.normal(0, .04, 60)), index=idx)
         idx = pd.bdate_range(end=pd.Timestamp(date.today()), periods=800)
         base = {"DFII10": 2.9, "DFF": 3.88}.get(series, 1.0)
         return pd.Series(base + np.cumsum(rng.normal(0, .02, 800)) - np.cumsum(rng.normal(0, .02, 800)).mean() * 0, index=idx)
-    p = _cache_path("fred", series)
-    if os.path.exists(p):
-        with open(p, "rb") as f:
-            return pickle.load(f)
+    hit = cache.get("fred", series)
+    if hit is not None:
+        return hit
     try:
         df = pd.read_csv(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}")
         dc = [c for c in df.columns if c.lower() in ("date", "observation_date")][0]
         s = pd.to_numeric(df[series], errors="coerce")
         s.index = pd.to_datetime(df[dc]); s = s.dropna()
-        with open(p, "wb") as f:
-            pickle.dump(s, f)
+        cache.put("fred", series, s)
         return s
     except Exception:
         return None
@@ -96,10 +95,9 @@ def lme_copper(mode: str) -> pd.DataFrame | None:
         cash = 11000 * np.exp(np.cumsum(rng.normal(0.0002, 0.012, len(idx))))
         stock = 250000 + np.cumsum(rng.normal(0, 1500, len(idx)))
         return pd.DataFrame({"cash": cash, "m3": cash * 1.003, "stock": stock.clip(80000)}, index=idx)
-    p = _cache_path("lme", "cu")
-    if os.path.exists(p):
-        with open(p, "rb") as f:
-            return pickle.load(f)
+    hit = cache.get("lme", "cu")
+    if hit is not None:
+        return hit
     try:
         frames = []
         years = [date.today().year, date.today().year - 1, date.today().year - 2]
@@ -119,8 +117,7 @@ def lme_copper(mode: str) -> pd.DataFrame | None:
         df = pd.concat(frames).drop_duplicates("date").set_index("date").sort_index()
         if len(df) < 60:
             return None
-        with open(p, "wb") as f:
-            pickle.dump(df, f)
+        cache.put("lme", "cu", df)
         return df
     except Exception:
         return None
