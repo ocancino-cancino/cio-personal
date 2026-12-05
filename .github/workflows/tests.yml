@@ -1,0 +1,26 @@
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Instalar dependencias
+        run: pip install -r requirements-dev.txt
+      - name: Revisar errores de código (pyflakes)
+        run: python -m pyflakes app.py run.py api.py cio_app tests | grep -v -E "imported but unused|assigned to but never used|redefinition of unused" && exit 1 || exit 0
+      - name: Pruebas (sin red, modo demo)
+        run: python -m pytest -q

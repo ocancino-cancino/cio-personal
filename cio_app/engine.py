@@ -543,7 +543,7 @@ def build_memo(profile, regime, tilts, trades, triggers, metrics, mode, cm=None,
     if len(trades):
         ins = trades[trades["Acción"] == "ENTRA"]["Ticker"].tolist(); outs = trades[trades["Acción"] == "SALE"]["Ticker"].tolist()
         L.append(f"Cambios propuestos: {len(trades)} órdenes. Entran: {', '.join(ins) or '—'}. Salen: {', '.join(outs) or '—'}. "
-                 f"Rotación: USD {metrics['turnover']:,.0f}; costo estimado USD {metrics['est_cost']:,.0f}, más impuestos sobre las ganancias realizadas (revisar por broker).")
+                 f"Rotación: USD {metrics['turnover']:,.0f}; costo estimado USD {metrics['est_cost']:,.0f}; impuesto estimado sobre ganancias realizadas USD {metrics.get('est_tax', 0):,.0f} (estimación, validar con asesor tributario).")
     else:
         L.append("No se proponen cambios: mantener también es una decisión.")
     if b:

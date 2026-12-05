@@ -65,6 +65,11 @@ def valuation(info: dict, tech: dict) -> dict:
     growth_inputs = [x for x in (eg, rg) if x is not None]
     g = clamp(np.mean(growth_inputs), -0.05, 0.25) if growth_inputs else 0.05
     wacc = max(K.MIN_WACC, K.RISK_FREE + clamp(beta, 0.6, 2.0) * K.EQUITY_RISK_PREMIUM)
+    # Puente valor empresa → patrimonio: se resta la deuda neta (deuda − caja) por acción.
+    # En bancos y aseguradoras la deuda es parte del negocio y el FCF no aplica: no se ajusta.
+    debt, cash = _f(info.get("totalDebt")), _f(info.get("totalCash"))
+    financial = str(info.get("sector") or "") in ("Financial Services", "Financials")
+    nd_ps = ((debt or 0) - (cash or 0)) / shares if (shares and (debt is not None or cash is not None) and not financial) else 0.0
 
     def dcf(g0, w):
         if not (fcf and shares and fcf > 0):
@@ -75,7 +80,8 @@ def valuation(info: dict, tech: dict) -> dict:
             cf *= 1 + gy
             pv += cf / (1 + w) ** yr
         tv = cf * (1 + K.TERMINAL_GROWTH) / (w - K.TERMINAL_GROWTH)
-        return pv + tv / (1 + w) ** 10
+        equity = pv + tv / (1 + w) ** 10 - nd_ps
+        return equity if equity > 0 else None
 
     scen = {"bear": dcf(g * 0.4, wacc + 0.01), "base": dcf(g, wacc), "bull": dcf(min(g * 1.4, 0.30), max(wacc - 0.005, 0.07))}
     # Múltiplos: P/E justo según crecimiento (PEG aprox. 1.4, acotado 10x–28x)
@@ -113,10 +119,10 @@ def valuation(info: dict, tech: dict) -> dict:
         for _ in range(40):
             mid = (lo + hi) / 2
             v = dcf(mid, wacc)
-            lo, hi = (mid, hi) if v < price else (lo, mid)
+            lo, hi = (mid, hi) if (v is None or v < price) else (lo, mid)
         implied = (lo + hi) / 2
     return {"iv": iv, "method": method, "scenarios": scen, "mos": mos, "upside": upside, "cagr3y": cagr, "growth": g, "wacc": wacc,
-            "implied_growth": implied, "multiples_value": mult}
+            "implied_growth": implied, "multiples_value": mult, "net_debt_ps": nd_ps, "nd_adjusted": bool(nd_ps)}
 
 
 # ---------------------------------------------------------------------------

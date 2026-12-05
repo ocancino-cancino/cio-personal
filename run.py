@@ -3,12 +3,13 @@ Ejecución automática (para programar diaria o semanalmente):
     python run.py --perfil moderado            # datos en vivo
     python run.py --perfil agresivo --aporte 5000
     python run.py --demo                       # datos simulados, sin internet
+    python run.py --rentabilidad               # solo la rentabilidad real (TWR, TIR) vs S&P 500
 Genera un reporte en reports/ con alertas, rebalanceo y sustento. Envía email si configuras SMTP (ver README).
 """
 import argparse, os, smtplib
 from email.mime.text import MIMEText
 import pandas as pd
-from cio_app import engine, store, ai
+from cio_app import engine, store, ai, service
 
 
 def to_markdown(r) -> str:
@@ -30,9 +31,22 @@ def to_markdown(r) -> str:
         L += ["", "## Caza de oportunidades (capital adicional)", "", "| Acción | Ticker | Monto USD | Objetivo | Stop | Sustento |", "|---|---|---:|---:|---:|---|"]
         for t in r.caza_trades.to_dict("records"):
             L.append(f"| {t['Acción']} | {t['Ticker']} | {t['Monto USD']:,.0f} | {t['Objetivo']:.2f} | {t['Stop']:.2f} | {t['Sustento']} |")
+    if r.metrics.get("est_tax"):
+        L += ["", f"Impuesto estimado sobre ganancias realizadas de las ventas propuestas: USD {r.metrics['est_tax']:,.0f} (estimación; validar con asesor)."]
     if r.errors:
         L += ["", "## Avisos de datos", *[f"- {e}" for e in r.errors[:30]]]
     return "\n".join(L)
+
+
+def performance_markdown(mode: str, base: str = "USD") -> str:
+    p = service.performance(mode, base, as_json=False)
+    if not p.get("ok"):
+        return ""
+    pct = lambda x: "N/D" if x is None else f"{x*100:+.1f}%"
+    return "\n".join(["", f"## Rentabilidad real ({base}, desde {p['start']})",
+                      f"- Valor actual: {base} {p['value']:,.0f} · aportes netos {base} {p['net_contrib']:,.0f} · ganancia {base} {p['gain']:+,.0f}",
+                      f"- TWR {pct(p['twr'])} (anual {pct(p['twr_ann'])}) · TIR {pct(p['irr'])}",
+                      f"- S&P 500 con los mismos aportes: {base} {p['bench_value']:,.0f} (TWR {pct(p['bench_twr'])}, TIR {pct(p['bench_irr'])})"])
 
 
 def send_email(subject: str, body: str):
@@ -56,7 +70,12 @@ if __name__ == "__main__":
     ap.add_argument("--pdf", action="store_true", help="genera además el informe PDF para cliente en reports/")
     ap.add_argument("--alertas", action="store_true", help="solo revisa las alertas de precio (rápido; ideal cada 15 minutos)")
     ap.add_argument("--cliente", default="", help="nombre del cliente para el PDF")
+    ap.add_argument("--rentabilidad", action="store_true", help="solo calcula la rentabilidad real desde las transacciones registradas")
+    ap.add_argument("--moneda", default=store.get_setting("moneda", "USD"), choices=["USD", "CLP"], help="moneda de la rentabilidad")
     a = ap.parse_args()
+    if a.rentabilidad:
+        print(performance_markdown("demo" if a.demo else "live", a.moneda) or "Aún no hay transacciones registradas.")
+        raise SystemExit(0)
     if a.alertas:
         from cio_app import watch
         _, fired = watch.check_alerts("demo" if a.demo else "live")
@@ -78,6 +97,10 @@ if __name__ == "__main__":
         raise SystemExit(0)
     r = engine.run(a.perfil, store.load_holdings(), a.aporte, "demo" if a.demo else "live", a.capital, a.caza)
     md = to_markdown(r)
+    try:
+        md += performance_markdown(r.mode, a.moneda)
+    except Exception as e:  # la rentabilidad es un extra: no debe impedir el reporte
+        md += f"\n\n(Rentabilidad no disponible: {e})"
     if ai.available() and len(r.trades):
         try:
             md += "\n\n## Análisis de Claude\n" + ai.committee_memo(r)

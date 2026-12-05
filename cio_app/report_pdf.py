@@ -205,7 +205,7 @@ def build(R, client: str = "", assets: list | None = None, screen=None, ai_text:
         E.append(_p("A continuación, cada ajuste con su explicación. 'Entra' significa incorporar un instrumento nuevo; 'Sale', venderlo por completo; 'Aumenta' y 'Reduce', ajustar una posición existente."))
         rows = [["Acción", "Ticker", "Monto USD", "Por qué"]] + [[t["Acción"].capitalize(), t["Ticker"], f"{t['Monto USD']:,.0f}", _clean_reason(t["Sustento"])] for t in R.trades.to_dict("records")]
         E.append(_table(rows, [1.8 * cm, 2.6 * cm, 2.2 * cm, 10.4 * cm]))
-        E.append(_p(f"Costos estimados de transacción: USD {R.metrics['est_cost']:,.0f}, más los impuestos que correspondan a las ganancias realizadas. "
+        E.append(_p(f"Costos estimados de transacción: USD {R.metrics['est_cost']:,.0f}; impuesto estimado sobre ganancias realizadas: USD {R.metrics.get('est_tax', 0):,.0f} (estimación; el cálculo definitivo depende de tu situación tributaria). "
                     "Para las nuevas compras de acciones sugerimos entrar en tres tramos, para no depender del precio de un solo día.", "s"))
     else:
         E.append(_p("No hay cambios propuestos en esta revisión."))

@@ -173,7 +173,7 @@ def technical(s: pd.Series) -> dict:
 # Fundamental: drivers, beta y valor justo
 # ---------------------------------------------------------------------------
 def fair_value(y: pd.Series, X: dict[str, pd.Series]) -> dict | None:
-    df = pd.concat({"y": y, **X}, axis=1).dropna().resample("W").last().dropna().tail(156)
+    df = pd.concat({"y": y, **X}, axis=1, sort=True).dropna().resample("W").last().dropna().tail(156)
     if len(df) < 60:
         return None
     ly = np.log(df["y"].clip(lower=1e-9))

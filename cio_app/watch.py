@@ -4,14 +4,12 @@ Alertas de precio y registro de tesis con calendario de catalizadores.
 - Tesis: por qué se compró, qué la invalidaría y cuándo vienen los resultados; estado automático.
 """
 from __future__ import annotations
-import os, uuid
+import uuid
 from datetime import date, datetime
 import pandas as pd
 from .data import Market
-from .store import DATA
+from . import store
 
-ALERTS = os.path.join(DATA, "alertas_precio.csv")
-THESIS = os.path.join(DATA, "tesis.csv")
 A_COLS = ["id", "ticker", "tipo", "nivel", "nota", "activa", "creada", "disparada", "precio_disparo"]
 T_COLS = ["ticker", "fecha", "precio_ref", "conviccion", "tesis", "catalizadores", "invalidacion", "precio_invalidacion", "objetivo"]
 TIPOS = {"sobre": "Precio sube sobre", "bajo": "Precio cae bajo", "stop": "Stop (salir)", "objetivo": "Objetivo (tomar utilidad)", "var_dia": "Variación diaria ± %"}
@@ -19,18 +17,16 @@ TIPOS = {"sobre": "Precio sube sobre", "bajo": "Precio cae bajo", "stop": "Stop 
 
 # ---------------------------------------------------------------- Alertas
 def load_alerts() -> pd.DataFrame:
-    if os.path.exists(ALERTS):
-        df = pd.read_csv(ALERTS, dtype={"id": str})
-        for c in A_COLS:
-            if c not in df:
-                df[c] = None
-        df["activa"] = df["activa"].astype(str).str.lower().isin(["true", "1"])
-        return df[A_COLS]
-    return pd.DataFrame(columns=A_COLS)
+    df = store.read_table("alertas_precio")
+    if not len(df):
+        return pd.DataFrame(columns=A_COLS)
+    df["id"] = df["id"].astype(str)
+    df["activa"] = df["activa"].astype(str).str.lower().isin(["true", "1", "1.0"])
+    return df[A_COLS]
 
 
 def save_alerts(df: pd.DataFrame):
-    df[A_COLS].to_csv(ALERTS, index=False)
+    store.write_table("alertas_precio", df[A_COLS])
 
 
 def add_alert(ticker: str, tipo: str, nivel: float, nota: str = ""):
@@ -88,20 +84,15 @@ def alerts_from_caza(caza_trades: pd.DataFrame) -> int:
 
 # ---------------------------------------------------------------- Tesis
 def load_thesis() -> pd.DataFrame:
-    if os.path.exists(THESIS):
-        df = pd.read_csv(THESIS)
-        for c in T_COLS:
-            if c not in df:
-                df[c] = None
-        return df[T_COLS]
-    return pd.DataFrame(columns=T_COLS)
+    df = store.read_table("tesis")
+    return df[T_COLS] if len(df) else pd.DataFrame(columns=T_COLS)
 
 
 def save_thesis(df: pd.DataFrame):
     df = df.dropna(subset=["ticker"])
     df = df[df["ticker"].astype(str).str.strip() != ""]
     df["ticker"] = df["ticker"].astype(str).str.upper().str.strip()
-    df[T_COLS].to_csv(THESIS, index=False)
+    store.write_table("tesis", df[T_COLS])
 
 
 def _f(x):

@@ -87,12 +87,16 @@ def _seed(t: str) -> int:
     return int(hashlib.md5(t.encode()).hexdigest()[:8], 16)
 
 
+DEMO_DAYS = 252 * 15
+
+
 def _demo_history(t: str, days=504) -> pd.Series:
     if t == "^GSPC":  # el índice demo sigue al ETF VOO demo
         v = _demo_history("VOO", days)
         return v / v.iloc[-1] * 7400
     rng = np.random.default_rng(_seed(t))
-    idx = pd.bdate_range(end=pd.Timestamp(date.today()), periods=days)
+    n = max(days, DEMO_DAYS)            # se simula siempre la misma trayectoria larga y se toma el tramo final,
+    idx = pd.bdate_range(end=pd.Timestamp(date.today()), periods=n)   # así la historia corta y la larga coinciden
     if t in ("SGOV", "BIL"):
         vol, drift, p0 = 0.0005, 0.039 / 252, 100
     elif t in ("SCHP", "VTIP", "TIP", "VGIT", "IEF", "SHY", "VCIT", "LQD"):
@@ -104,8 +108,8 @@ def _demo_history(t: str, days=504) -> pd.Series:
         p0 = levels.get(t, 100); vol, drift = 0.01, 0.0
     else:
         vol = rng.uniform(0.010, 0.022); drift = rng.normal(0.08, 0.15) / 252; p0 = rng.uniform(20, 600)
-    r = rng.normal(drift, vol, days)
-    s = pd.Series(p0 * np.exp(np.cumsum(r)), index=idx)
+    r = rng.normal(drift, vol, n)
+    s = pd.Series(p0 * np.exp(np.cumsum(r)), index=idx).tail(days)
     if t.startswith("^") or "=" in t or t.endswith(".NYB"):  # anclar al nivel de referencia actual
         levels = {"^GSPC": 7400, "^VIX": 19, "^TNX": 5.05, "DX-Y.NYB": 102.5, "CLP=X": 1035, "GC=F": 3780, "HG=F": 5.75, "CL=F": 84, "SI=F": 48, "BZ=F": 88, "CNY=X": 7.1, "EURUSD=X": 1.08, "BRL=X": 5.6, "^IPSA": 8800}
         s = s / s.iloc[-1] * levels.get(t, s.iloc[-1])

@@ -1,9 +1,11 @@
-streamlit>=1.40
-yfinance>=0.2.50
-pandas>=2.0
-numpy>=1.26
-plotly>=5.20
-reportlab>=4.0      # informes PDF
-matplotlib>=3.8
-lxml>=5.0          # lista actualizada del S&P 500 desde Wikipedia
-anthropic>=0.40   # opcional: solo si quieres análisis con Claude
+# Rangos compatibles (se evitan saltos de versión mayor que rompan la app).
+# Para instalar exactamente las versiones probadas: pip install -r requirements-lock.txt
+streamlit>=1.40,<2
+yfinance>=0.2.50,<2
+pandas>=2.0,<4
+numpy>=1.26,<3
+plotly>=5.20,<8
+reportlab>=4.0,<6      # informes PDF
+matplotlib>=3.8,<4
+lxml>=5.0,<7           # lista actualizada del S&P 500 desde Wikipedia
+anthropic>=0.40,<3     # opcional: solo si quieres análisis con Claude
