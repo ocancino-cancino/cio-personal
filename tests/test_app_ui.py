@@ -47,3 +47,13 @@ def test_transactions_tab_with_data(holdings):
     labels = [m.label for m in a.metric]
     assert "TWR (gestión)" in labels and "S&P 500 con tus mismos aportes" in labels
     a.sidebar.selectbox[1].set_value("CLP").run(); _ok(a)
+
+
+def test_calendar_fed_news_tabs(at):
+    _ok(at)
+    heads = [h.value for h in at.subheader]
+    for h in ["Calendario económico", "Barómetro de tasas de la Fed", "Noticias importantes"]:
+        assert h in heads, h
+    assert any(m.label == "Prob. de mantener" for m in at.metric)
+    at.selectbox(key="cal_imp").set_value("★").run(); _ok(at)
+    at.toggle(key="nw_mine").set_value(True).run(); _ok(at)

@@ -13,6 +13,7 @@ FMT = {"Precio": "{:.2f}", "Valor intrínseco": "{:.2f}", "Upside base": "{:+.0%
 def render(ctx):
     R, mode, holdings, profile = ctx.R, ctx.mode, ctx.holdings, ctx.profile
     a, cm, _al_tab, fmt = R.metrics["after"], R.caza_metrics, ctx.price_alerts, FMT
+    _agenda(mode)
     with st.expander("Descargar informe en PDF para cliente", expanded=False):
         from cio_app import report_pdf as RP, macro as MC
         c1, c2 = st.columns([2, 1])
@@ -62,3 +63,19 @@ def render(ctx):
     st.subheader("Gatillos detectados")
     for t in R.triggers or ["Ninguno: mantener también es una decisión."]:
         st.write("• " + t)
+
+
+def _agenda(mode: str) -> None:
+    """Resumen de la semana: próximos eventos de alta importancia y lo que descuenta el mercado para la Fed."""
+    from cio_app.ui import calendario, fed
+    from cio_app import econ_calendar as EC, fedwatch as FW
+    try:
+        up = EC.upcoming(calendario.load(mode)["table"], min_impact=3, n=4)
+        b = fed.load(mode)
+    except Exception:
+        return
+    with st.container(border=True):
+        st.markdown("**Agenda de la semana** · " + FW.summary(b))
+        if len(up):
+            st.caption("  ·  ".join(f"{calendario._day_title(r['Fecha']).split(' de ')[0]} {r['Hora']} {EC.FLAG.get(r['Moneda'], '')} {r['Evento']}"
+                                   for _, r in up.iterrows()) + "  →  detalle en «Calendario económico» y «Barómetro Fed».")

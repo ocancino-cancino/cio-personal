@@ -53,3 +53,21 @@ def test_api_routes(fresh_db):
     assert c.post("/transacciones", json={"fecha": "2026-01-05", "tipo": "COMPRA", "ticker": "VOO", "cantidad": 1, "precio": 500}).json() == {"ok": True}
     assert c.get("/transacciones").json()[0]["ticker"] == "VOO"
     assert c.get("/parametros", params={"modo": "demo"}).status_code == 200
+
+
+def test_service_calendar_fed_news_json(fresh_db, holdings):
+    store.save_holdings(holdings)
+    cal, fed, nw = service.economic_calendar("demo"), service.fed_barometer("demo"), service.important_news("demo")
+    json.dumps([cal, fed, nw], ensure_ascii=False)
+    assert cal["events"] and "Sorpresa" in cal["events"][0]
+    assert fed["probabilities"][0]["Reunión"] and fed["summary"]
+    assert any(i["tu_cartera"] for i in nw["items"])
+
+
+def test_api_calendar_fed_news(fresh_db):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    import api
+    c = TestClient(api.app)
+    for route in ["/calendario", "/fed", "/noticias"]:
+        assert c.get(route, params={"modo": "demo"}).status_code == 200, route

@@ -11,6 +11,7 @@ import streamlit as st
 from cio_app import config as K, engine, store, ai, data
 from cio_app import watch as W
 from cio_app.ui import common, panel, portfolio, performance, ranking, assets, price_alerts, thesis, caza, alpha, signals, screener, ficha, positions, log
+from cio_app.ui import calendario, fed, noticias
 
 st.set_page_config(page_title="CIO Personal", layout="wide")
 st.markdown("""<style>
@@ -102,7 +103,8 @@ for _m in _fired:
 if _fired:
     st.error("Alertas de precio activadas: " + " | ".join(_fired))
 
-PAGES = [("Panel", panel), ("Portafolio y rebalanceo", portfolio), ("Transacciones y rentabilidad", performance), ("Ranking de mercado", ranking),
+PAGES = [("Panel", panel), ("Calendario económico", calendario), ("Barómetro Fed", fed), ("Noticias", noticias),
+         ("Portafolio y rebalanceo", portfolio), ("Transacciones y rentabilidad", performance), ("Ranking de mercado", ranking),
          ("Análisis de activos", assets), ("Alertas de precio", price_alerts), ("Tesis y catalizadores", thesis), ("Caza de oportunidades", caza),
          ("Estrategia Alpha", alpha), ("Señales de compra/venta", signals), ("Screener", screener), ("Ficha de acción", ficha),
          ("Mis posiciones", positions), ("Registro", log)]
