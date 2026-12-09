@@ -72,3 +72,18 @@ def senales(modo: str = "live"):
 @app.get("/parametros")
 def parametros(modo: str = "live"):
     return service.market_params(modo)
+
+
+@app.get("/calendario")
+def calendario(modo: str = "live"):
+    return service.economic_calendar(modo)
+
+
+@app.get("/fed")
+def fed(modo: str = "live"):
+    return service.fed_barometer(modo)
+
+
+@app.get("/noticias")
+def noticias(modo: str = "live"):
+    return service.important_news(modo)

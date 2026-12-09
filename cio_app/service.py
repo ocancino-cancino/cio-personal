@@ -106,3 +106,30 @@ def signal_track_record(mode: str = "live") -> dict:
 
 def market_params(mode: str = "live") -> dict:
     return _clean(params.fetch(mode))
+
+
+def economic_calendar(mode: str = "live") -> dict:
+    from . import econ_calendar as EC
+    r = EC.calendar(mode)
+    df = r["table"]
+    if len(df):
+        df = df.assign(Sorpresa=[EC.surprise(a, p) for a, p in zip(df["Actual"], df["Previsión"])])
+    return _clean({"start": r["start"], "end": r["end"], "source": r["source"], "errors": r["errors"], "events": records(df)})
+
+
+def fed_barometer(mode: str = "live") -> dict:
+    from . import fedwatch as FW
+    b = FW.barometer(mode)
+    probs = b["probs"].rename_axis("Reunión").reset_index() if len(b["probs"]) else pd.DataFrame()
+    return _clean({"current": b["current"], "next": b["next"], "summary": FW.summary(b), "meetings": records(b["table"]),
+                   "probabilities": records(probs), "source": b["source"], "errors": b["errors"]})
+
+
+def important_news(mode: str = "live") -> dict:
+    from . import news as NW
+    r = NW.news(mode, store.load_holdings())
+    df = r["table"]
+    out = records(df)
+    for row, mine in zip(out, df["_mine"] if len(df) else []):
+        row["tu_cartera"] = bool(mine)
+    return _clean({"source": r["source"], "errors": r["errors"], "items": out})

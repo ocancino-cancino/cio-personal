@@ -110,6 +110,13 @@ El reporte incluye la rentabilidad real si tienes transacciones registradas.
 - **Respaldo**: tus posiciones, transacciones, alertas, tesis y registro están en `data/cio.db` (SQLite). Copia la carpeta `data/` antes de reemplazar la app por una versión nueva.
 - **Proveedor de precios alternativo**: con una API key de [Twelve Data](https://twelvedata.com) en la variable `TWELVEDATA_API_KEY` y `PRICE_PROVIDER = "twelvedata"` en config, las acciones y ETFs de EE.UU. se descargan desde Twelve Data; lo demás (índices, futuros, tipos de cambio, Bolsa de Santiago) sigue en Yahoo.
 
+## 4c. Calendario económico, barómetro de la Fed y noticias (nuevo)
+- **Calendario económico** (pestaña propia, estilo Investing): eventos de esta semana y la próxima con hora de Chile, país, importancia (★ a ★★★), dato efectivo, previsión y anterior. Filtra por semana, importancia y país. Fuente: feed semanal público de Forex Factory, más las reuniones de la Fed y del Banco Central de Chile (fechas oficiales en `config.py`: `FOMC_DECISIONS`, `RPM_DECISIONS`). El feed no trae el dato efectivo: la app lo completa desde FRED para desempleo, IPC, nóminas, ventas minoristas y tasa de la Fed; en los demás queda en blanco. La columna «Sorpresa» compara dato y previsión sin juzgar si es bueno o malo.
+- **Barómetro Fed** (estilo CME FedWatch): probabilidad de recorte, mantención o alza en la próxima reunión del FOMC y del rango objetivo en las siguientes, con la trayectoria implícita de la tasa. Se calcula con los futuros de fondos federales a 30 días (ZQ) de Yahoo y el rango y la tasa efectiva de FRED. Es una estimación propia con la misma lógica que CME, no su cifra oficial.
+- **Noticias**: titulares de la Fed (comunicados oficiales) y de Yahoo Finance para el S&P 500, bonos, petróleo, oro, cobre, USD/CLP, el dólar y tus posiciones. Se ordenan por importancia (Fed, inflación, empleo, aranceles, cobre, Chile…), marcan las que tocan tu cartera y fusionan repetidas. Filtra por importancia, tema, «solo mi cartera» o texto.
+- El **Panel** muestra arriba la agenda de la semana: próximos eventos de alta importancia y lo que descuenta el mercado para la Fed.
+- **Mantención:** cuando la Fed o el Banco Central publiquen el calendario de un año nuevo, agrega las fechas a `config.py`. Si FRED no responde, el rango de la Fed sale de `FED_TARGET_FALLBACK`: actualízalo después de cada decisión.
+
 ## 5. Claude (opcional)
 
 Con la variable `ANTHROPIC_API_KEY` definida (se obtiene en console.anthropic.com):
@@ -125,6 +132,7 @@ cio_app/            lógica, sin Streamlit
   analytics.py      técnicos, valoración (DCF con deuda neta), score y señales
   ledger.py         transacciones, posiciones, TWR, TIR, ganancias realizadas y acierto de señales
   fx.py · tax.py · params.py   monedas, impuestos estimados y parámetros de mercado automáticos
+  econ_calendar.py · fedwatch.py · news.py   calendario económico, barómetro de la Fed y noticias
   store.py          SQLite (data/cio.db) con migración desde CSV
   cache.py          caché en disco en JSON · providers.py: Twelve Data
   service.py        núcleo para cualquier interfaz (devuelve JSON)
@@ -134,7 +142,7 @@ tests/              pruebas (pytest), corren sin internet en modo demo
 ```
 
 - **Pruebas:** `pip install -r requirements-dev.txt` y luego `python -m pytest`. Bloquean el acceso a la red, así que nunca dependen de Yahoo. GitHub Actions las corre en cada cambio (`.github/workflows/tests.yml`).
-- **API REST:** `pip install -r requirements-api.txt` y `uvicorn api:app`. Documentación en `http://localhost:8000/docs`. Escucha solo en tu computador: no la expongas a internet sin autenticación.
+- **API REST:** `pip install -r requirements-api.txt` y `uvicorn api:app`. Documentación en `http://localhost:8000/docs`. Incluye `/calendario`, `/fed` y `/noticias`. Escucha solo en tu computador: no la expongas a internet sin autenticación.
 - **Variables de entorno útiles:** `CIO_DATA_DIR`, `CIO_CACHE_DIR`, `CIO_REPORTS_DIR` (carpetas), `CIO_DEFAULT_MODE=demo` (abrir en modo demo).
 
 ## 7. Limitaciones (léelas)
@@ -144,4 +152,5 @@ tests/              pruebas (pytest), corren sin internet en modo demo
 - **Shocks y retornos:** los shocks de estrés y los retornos esperados por clase son supuestos del analista, no pronósticos.
 - **Impuestos:** la app ESTIMA el impuesto de cada venta con supuestos simples (costo medio en USD, tasa única o marginal). El SII mide la ganancia en pesos y hay exenciones y casos especiales: valida con tu asesor tributario antes de vender.
 - **Rentabilidad:** depende de que registres todas las transacciones. Si una compra no tiene aporte previo, se asume un aporte ese día.
+- **Calendario, Fed y noticias:** dependen de fuentes públicas gratuitas (Forex Factory, Yahoo, FRED, federalreserve.gov) que pueden cambiar de formato o fallar; la app lo avisa y sigue funcionando. Las probabilidades de la Fed son una estimación con precios que pueden venir con retraso.
 - **Modo demo:** genera datos simulados solo para probar la interfaz. No los uses para decidir.

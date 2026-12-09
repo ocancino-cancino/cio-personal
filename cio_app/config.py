@@ -180,3 +180,20 @@ FED_HAWKISH_OVERRIDE = None
 # "yahoo" (por defecto) o "twelvedata" (requiere la variable de entorno TWELVEDATA_API_KEY).
 # Con Twelve Data, lo que no esté disponible allí se descarga igual desde Yahoo.
 PRICE_PROVIDER = "yahoo"
+
+# ---------------------------------------------------------------------------
+# Calendario económico, barómetro de la Fed y noticias
+# ---------------------------------------------------------------------------
+TIMEZONE = "America/Santiago"     # zona horaria en que se muestran los eventos
+# Reuniones del FOMC con decisión de tasa (día de la decisión). Fuente: federalreserve.gov (revisar cada año).
+# En 2027 la reunión del 26-27 de octubre es de estrategia, sin decisión de tasa, por eso no aparece.
+FOMC_DECISIONS = ["2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+                  "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-11-17"]
+FOMC_SEP = ["2026-03-18", "2026-06-17", "2026-09-16", "2026-12-09"]   # reuniones con proyecciones económicas (dot plot)
+FED_TARGET_FALLBACK = (3.75, 4.00)   # rango objetivo de respaldo si FRED no responde (actualizar tras cada FOMC)
+# Reuniones de Política Monetaria del Banco Central de Chile (día de la decisión). Fuente: bcentral.cl.
+RPM_DECISIONS = ["2026-01-27", "2026-03-24", "2026-04-28", "2026-06-16", "2026-07-28", "2026-09-08", "2026-10-27", "2026-12-15",
+                 "2027-01-26", "2027-03-30", "2027-04-27", "2027-06-15", "2027-07-27", "2027-08-31", "2027-10-26", "2027-12-14"]
+CAL_COUNTRIES = ["USD", "EUR", "CNY", "GBP", "JPY", "CAD", "AUD", "CHF", "NZD", "CLP"]
+NEWS_MACRO_TICKERS = ["^GSPC", "^TNX", "CL=F", "GC=F", "HG=F", "CLP=X", "DX-Y.NYB"]
+NEWS_MAX_HOLDINGS = 12               # posiciones de las que se buscan noticias
